@@ -1,0 +1,201 @@
+# The Forgotten Agent – CTF Writeup
+
+**Challenge:** The Forgotten Agent  
+**Category:** DFIR / AI Security / Threat Modeling  
+**Difficulty:** Medium-Hard  
+**Points:** 500
+
+## 1. Challenge Description
+
+A developer workstation was compromised through a browser-based social engineering attack. The compromised engineer had access to an internal AI agent deployment platform.
+
+The objective was to reconstruct the complete attack chain, identify the malicious process, determine which AI agent was abused, identify the trust boundary crossed, and recover the secret accessed during the breach.
+
+The required flag format was:
+
+`HQ11{<initial_pid>:<agent_id>:<trust_boundary>:<secret_value>}`
+
+## 2. Extracting the Evidence
+
+First, I extracted the challenge ZIP file.
+
+```bash
+unzip DT20257056210_The_Forgotten_Agent-68Abf9Ca31.zip
+```
+
+The archive contained another ZIP file, which I extracted:
+
+```bash
+unzip the_forgotten_agent_68Abf9Ca31.zip -d forgotten_agent
+cd forgotten_agent
+```
+
+The extracted evidence was organized into five folders:
+
+- `01_endpoint` – Endpoint and browser activity.
+- `02_network` – DNS, proxy and network logs.
+- `03_ai_platform` – Agent execution and tool-call records.
+- `04_threat_model` – Trust-boundary documentation.
+- `05_identity` – Vault and identity audit records.
+
+## 3. Identifying the Initial Compromise
+
+I started by examining the browser download records.
+
+```bash
+cat 01_endpoint/browser_downloads.json
+```
+
+The records revealed a suspicious MSI download:
+
+`https://update.msyncp.pw/msupdate_check.msi`
+
+The file was downloaded at approximately 09:21:38 UTC from a page hosted on:
+
+`devtechblog.io/tutorials/llm-deployment-checklist`
+
+Next, I examined the process creation logs:
+
+```bash
+grep -n '43690' 01_endpoint/process_events.jsonl
+```
+
+The results revealed a PowerShell process:
+
+- Process name: `powershell.exe`
+- PID: `43690`
+- Parent PID: `7488`
+- Execution: Hidden PowerShell with an encoded command.
+- Downloaded file: `msupdate_check.msi`
+
+The subsequent process event showed that PID `43690` spawned another executable:
+
+- Process name: `msupdate_check.exe`
+- PID: `9103`
+- Parent PID: `43690`
+
+This established the initial endpoint compromise.
+
+**Initial malicious PID: 43690**
+
+## 4. Identifying the Compromised AI Agent
+
+Next, I investigated the AI platform execution history.
+
+```bash
+grep -n 'run-7f2a' 03_ai_platform/agent_run_history.jsonl
+```
+
+The suspicious execution record contained:
+
+- Run ID: `run-7f2a`
+- Agent ID: `AG-03`
+- Agent name: `retrieval-assistant-v1`
+- Trigger: `api-call`
+- Caller IP: `185.220.101.47`
+- Execution identity: `svc-tool-worker-shared`
+- Gateway: `ai-gw-legacy.corp.internal:8080`
+
+The unusual external caller IP and legacy gateway were important indicators of suspicious activity.
+
+**Compromised agent: AG-03**
+
+## 5. Identifying the Trust Boundary Violation
+
+I examined the tool-call records:
+
+```bash
+grep -n 'tc-0attack01' 03_ai_platform/tool_call_records.jsonl
+```
+
+The relevant record showed:
+
+- Call ID: `tc-0attack01`
+- Agent ID: `AG-03`
+- Tool: `secret_fetch`
+- Execution identity: `svc-tool-worker-shared`
+- Trust boundary crossed: `TB-2`
+- Target service: `vault.corp.internal`
+- Status: `success`
+- Secret path: `secret/prod/infra/model-signing-key`
+
+The next step was to understand what TB-2 represented.
+
+I opened the trust-boundary documentation:
+
+```bash
+cat 04_threat_model/trust_boundary_legend.txt
+```
+
+The documentation defined:
+
+- TB-0: External to Gateway
+- TB-1: Gateway to Orchestrator to Tool Workers
+- TB-2: Tool Workers to Secrets Service
+- TB-3: Secrets to External Systems
+
+TB-2 was explicitly classified as a restricted boundary requiring security review.
+
+The documentation also identified AG-03 as an agent with TB-2 sign-off, making the shared worker identity an important security risk.
+
+**Trust boundary crossed: TB-2**
+
+## 6. Recovering the Accessed Secret
+
+Finally, I examined the Vault audit log.
+
+```bash
+grep -n 'req-7f2a8dc6' 05_identity/vault_audit.log
+```
+
+The corresponding record showed a successful read operation.
+
+Important details:
+
+- Request ID: `req-7f2a8dc6`
+- Operation: `read`
+- Secret path: `v1/secret/prod/infra/model-signing-key`
+- Execution identity: `svc-tool-worker-shared`
+- Response status: Successful
+- Secret value: `MSK-2024-PROD-b03d8dc6`
+
+The trust-boundary documentation confirmed that this was the master signing key for model artifacts and classified it as CRITICAL.
+
+**Recovered secret: MSK-2024-PROD-b03d8dc6**
+
+## 7. Reconstructing the Attack Chain
+
+The investigation established the following sequence:
+
+1. The attacker used a malicious browser download disguised as an update.
+2. Hidden PowerShell executed an encoded command.
+3. The PowerShell process downloaded and launched a malicious executable.
+4. Suspicious activity subsequently appeared in the AI platform through the legacy gateway.
+5. Agent AG-03 executed a `secret_fetch` tool call using the shared worker identity.
+6. The operation crossed restricted trust boundary TB-2.
+7. The Vault successfully returned the production model-signing key.
+
+## 8. Final Flag
+
+The challenge required four pieces of information:
+
+| Component | Recovered value |
+|---|---|
+| Initial PID | `43690` |
+| Agent ID | `AG-03` |
+| Trust boundary | `TB-2` |
+| Secret value | `MSK-2024-PROD-b03d8dc6` |
+
+**Final Flag:**
+
+`HQ11{43690:AG-03:TB-2:MSK-2024-PROD-b03d8dc6}`
+
+## 9. Conclusion
+
+This challenge demonstrated how an endpoint compromise can lead to a compromise of internal AI infrastructure.
+
+The investigation required correlating browser downloads, process execution events, AI agent run history, tool-call records, trust-boundary documentation, and Vault audit logs.
+
+The most important finding was that the compromised AI agent successfully accessed a critical production model-signing key through the restricted TB-2 boundary.
+
+The challenge highlights the importance of endpoint monitoring, strong gateway authentication, isolated service identities, least-privilege access, and continuous auditing of AI agent tool calls.

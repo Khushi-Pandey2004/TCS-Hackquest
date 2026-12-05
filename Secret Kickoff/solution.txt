@@ -1,0 +1,180 @@
+============================================================
+SECRET KICKOFF CHALLENGE - COMPLETE SOLUTION
+============================================================
+
+CHALLENGE URL: http://challenge.tcshackquest.com:39665/login
+FLAG: HQ11{d0f5293a0fef4c375240e4bf65c72643}
+
+============================================================
+STEP-BY-STEP PROCEDURE
+============================================================
+
+1. REGISTER A NEW USER
+----------------------
+USER="hacker_$(date +%s)"
+PASS="Password123!"
+curl -s -X POST "http://challenge.tcshackquest.com:39665/register" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "username=$USER&password=$PASS&confirm_password=$PASS" -c cookies.txt
+
+2. LOGIN
+--------
+curl -s -X POST "http://challenge.tcshackquest.com:39665/login" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "username=$USER&password=$PASS" -b cookies.txt -c cookies.txt
+
+3. DOWNLOAD ARTIFACT (MBOX FILE)
+--------------------------------
+curl -s "http://challenge.tcshackquest.com:39665/download" -b cookies.txt -o secret-kickoff.mbox
+
+4. ANALYZE THE ARTIFACT
+-----------------------
+The MBOX contains an email conversation between Aarav and Vivaan.
+The last email contains the cipher:
+
+From aarav@football.local Tue Oct 13 08:19:00 2026
+...
+Here you go:
+
+0.577 0.885 0.846 0.269 0.231 0.115 0.077 0.885
+0.769 0.269 0.346 0.769 0.115 0.615 0.423 0.846
+0.269 0.538 0.654 0.962 0.538 0.115 0.615 0.231
+0.808
+
+-B
+
+-Aarav
+
+Key observations:
+- Numbers are fractions (decimal values between 0 and 1)
+- Each number × 26 ≈ integer (letter position)
+- Signature "-B" indicates Caesar shift of 2 (B = 2nd letter)
+- Numbers end with decimal approximations (e.g., 0.577 × 26 = 15.002)
+
+5. DECODE THE CIPHER
+--------------------
+python3 - <<'PY'
+nums = [
+0.577,0.885,0.846,0.269,0.231,0.115,0.077,0.885,
+0.769,0.269,0.346,0.769,0.115,0.615,0.423,0.846,
+0.269,0.538,0.654,0.962,0.538,0.115,0.615,0.231,
+0.808
+]
+
+# Multiply by 26, round, map A=1
+cipher = ''.join(chr(round(n*26)+64) for n in nums)
+# Caesar shift by signature value (B=2)
+plain = ''.join(chr((ord(c)-65-2)%26+65) for c in cipher)
+
+print("Cipher:", cipher)
+print("Plaintext:", plain)
+PY
+
+Output:
+Cipher: OWVGFCBWTGITCPKVGNQYNCPFU
+Plaintext: MUTEDAZUREGRANITELOWLANDS
+
+Decoded Location: MUTED AZURE GRANITE LOWLANDS
+
+6. SUBMIT THE ANSWER
+--------------------
+curl -i -X POST "http://challenge.tcshackquest.com:39665/submit" \
+  -b cookies.txt \
+  --data-urlencode "location=MUTED AZURE GRANITE LOWLANDS" \
+  -c cookies.txt
+
+7. RETRIEVE THE FLAG
+--------------------
+curl -s "http://challenge.tcshackquest.com:39665/" \
+  -b cookies.txt | grep -oE 'HQ11\{[^}]+\}'
+
+Output: HQ11{d0f5293a0fef4c375240e4bf65c72643}
+
+============================================================
+CRYPTOGRAPHIC ANALYSIS
+============================================================
+
+Cipher Type: Custom fraction-based Caesar cipher
+
+Encoding Process:
+1. Convert plaintext to numbers: A=1, B=2, ..., Z=26
+2. Divide each by 26: value = letter_position / 26
+3. Round to 3 decimal places
+4. Sign with single letter (A=1, B=2, etc.) indicating Caesar shift
+
+Decoding Process:
+1. Extract decimal numbers from MBOX
+2. Multiply each by 26 and round: position = round(decimal × 26)
+3. Convert to letters (A=1): cipher = chr(position + 64)
+4. Apply reverse Caesar shift using signature letter
+5. Result is the location name
+
+Example Verification:
+- 0.577 × 26 = 15.002 → round = 15 → O
+- 0.885 × 26 = 23.010 → round = 23 → W
+- Signature "-B" = shift 2
+- O(15) - 2 = M(13) ✓
+- W(23) - 2 = U(21) ✓
+
+============================================================
+AUTOMATED SOLVER SCRIPT
+============================================================
+
+#!/bin/bash
+# solve.sh - Complete automated solution
+
+BASE="http://challenge.tcshackquest.com:39665"
+USER="hacker_$(date +%s)"
+PASS="Password123!"
+
+curl -s -X POST "$BASE/register" \
+  --data-urlencode "username=$USER" \
+  --data-urlencode "password=$PASS" \
+  --data-urlencode "confirm_password=$PASS" \
+  -c cookies.txt
+
+curl -s -X POST "$BASE/login" \
+  --data-urlencode "username=$USER" \
+  --data-urlencode "password=$PASS" \
+  -b cookies.txt -c cookies.txt
+
+curl -s -L "$BASE/download" -b cookies.txt -o secret-kickoff.mbox
+
+python3 - <<'PY'
+import re, subprocess
+
+with open('secret-kickoff.mbox') as f:
+    content = f.read()
+
+# Extract numbers after "Here you go:"
+match = re.search(r'Here you go:\n(.*?)(?:\n[+-][A-Z]|\n-Aarav)', content, re.DOTALL)
+if match:
+    nums = [float(x) for x in re.findall(r'[\d.]+', match.group(1))]
+    
+    # Extract signature letter
+    sig_match = re.search(r'\n([+-][A-Z])\n', content[match.end():])
+    shift = ord(sig_match.group(1)[1]) - 64 if sig_match else 7
+    
+    cipher = ''.join(chr(round(n*26)+64) for n in nums)
+    plain = ''.join(chr((ord(c)-65-shift)%26+65) for c in cipher)
+    
+    print(f"Location: {plain}")
+    
+    subprocess.run(['curl', '-s', '-X', 'POST', f'{BASE}/submit',
+                    '--data-urlencode', f'location={plain}',
+                    '-b', 'cookies.txt', '-c', 'cookies.txt'])
+PY
+
+curl -s "$BASE/" -b cookies.txt | grep -oE 'HQ11\{[^}]+\}'
+
+============================================================
+KEY INSIGHTS
+============================================================
+
+1. Each session generates a NEW artifact with different numbers
+2. The signature letter (-G, -H, -B, +D, etc.) determines the Caesar shift
+3. Numbers are always letter_position/26 rounded to 3 decimals
+4. Format: "location" parameter accepts spaces or no spaces
+5. Flag format: HQ11{...} (32-char hex inside braces)
+
+============================================================

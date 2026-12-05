@@ -1,0 +1,27 @@
+Identity Leak - 100 Solution
+============================
+
+Files Provided:
+- cert_685f0a1B95.pem (X.509 Certificate)
+- key_685f0a1B95.pem (Private Key)
+- DT20257056210_Identity_Leak-685f0a1B95.zip (Archive)
+- identity_leak_685f0a1B95.zip (Archive)
+
+Procedure:
+1. Examined the certificate using OpenSSL to view its full details:
+   openssl x509 -in cert_685f0a1B95.pem -text -noout
+
+2. Found a suspicious "Netscape Comment" extension in the certificate:
+   Netscape Comment: 
+       SFExMXs1MTlmMmRhZjc4ZTMzMjZkNTkxN2JkMzFlZGY3YTlkM30=
+
+3. The value appeared to be base64 encoded. Decoded it:
+   echo "SFExMXs1MTlmMmRhZjc4ZTMzMjZkNTkxN2JkMzFlZGY3YTlkM30=" | base64 -d
+
+4. The decoded output revealed the flag:
+   HQ11{519f2daf78e3326d5917bd31edf7a9d3}
+
+Root Cause:
+The flag was hidden in the Netscape Comment extension of the X.509 certificate. This is an often-overlooked field that can leak sensitive information if not properly sanitized during certificate issuance or review.
+
+Flag: HQ11{519f2daf78e3326d5917bd31edf7a9d3}

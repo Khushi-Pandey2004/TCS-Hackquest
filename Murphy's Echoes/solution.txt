@@ -1,0 +1,84 @@
+CTF Writeup – Murphy's Echoes (300 Points)
+1. Challenge Description
+Murphy, an engineer at Tesseract Relay, is suspected of leaking a secret code outside the network. The firewall checks outgoing packet contents but fails to detect the leak.
+
+We are provided with a ZIP file containing network traffic. The objective is to analyze the captured packets and recover the hidden flag.
+2. Solution
+Step 1: Extract the ZIP file
+First, extract the provided challenge archive:
+
+unzip DT20257056210_Murphys_Echoes-8C2F726Dfe.zip
+
+Step 2: Create the Python extraction script
+Create a Python file named solve.py and paste the following code:
+
+cat > solve.py <<'PY'
+import struct
+import socket
+
+pcap = "Murphys_Echoes_8C2F726Dfe.pcap"
+
+with open(pcap, "rb") as f:
+    header = f.read(24)
+
+    magic = header[:4]
+    endian = "<" if magic == b"\xd4\xc3\xb2\xa1" else ">"
+
+    extracted = {}
+
+    while True:
+        packet_header = f.read(16)
+        if not packet_header:
+            break
+
+        _, _, size, _ = struct.unpack(endian + "IIII", packet_header)
+        packet = f.read(size)
+
+        if len(packet) < 34:
+            continue
+
+        # Ethernet IPv4
+        if struct.unpack("!H", packet[12:14])[0] != 0x0800:
+            continue
+
+        ip = 14
+        ihl = (packet[ip] & 0x0F) * 4
+
+        protocol = packet[ip + 9]
+        source = socket.inet_ntoa(packet[ip+12:ip+16])
+
+        if protocol != 1 or source != "10.8.0.7":
+            continue
+
+        # Extract IPv4 Identification and Fragment Offset
+        ident = struct.unpack("!H", packet[ip+4:ip+6])[0]
+        fragment = struct.unpack("!H", packet[ip+6:ip+8])[0]
+
+        # Select packets belonging to the covert channel
+        if ident >> 8 == 0x4D:
+            index = ident & 0xFF
+            character = fragment & 0x1FFF
+            extracted[index] = character
+
+    flag = "".join(
+        chr(extracted[i]) for i in sorted(extracted)
+    )
+
+    print("\n[+] Extracted Flag:")
+    print(flag)
+PY
+
+Step 3: Execute the script
+Run the following command:
+
+python3 solve.py
+
+3. Flag
+The script successfully extracts and reconstructs the hidden flag.
+[+] Extracted Flag:
+HQ11{a1e4d27be4669b69fcbaab9904591403}
+
+4. Conclusion
+The hidden flag was recovered by analyzing IPv4 packet headers. The Python script identifies the relevant ICMP packets, extracts character positions from the IP Identification field, retrieves ASCII values from the Fragment Offset field, and reconstructs the original flag.
+
+The challenge demonstrates how information can be concealed in network packet metadata rather than packet payloads.

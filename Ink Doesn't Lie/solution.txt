@@ -1,0 +1,97 @@
+# Ink Doesn't Lie — Writeup
+
+## Challenge Overview
+A production cache dump contains encrypted session records. One belongs to the vault service and holds the real secret. Others are forgeries. Goal: break the encryption, identify the genuine vault session, and separate real records from attacker forgeries.
+
+## Files Provided
+- `cache_export_Bfcd6680Bb.txt` — 46 key/value pairs (`session:*` and `keyring:*`)
+- `Pasted image.png` — distractor (large PNG, no hidden data)
+
+---
+
+## Step 1: Analyze the Ciphertext Structure
+
+Each `VALUE` is formatted as:
+```
+seal:v1:<base64>
+```
+
+Decoding the first few reveals **169 bytes** each. The first **44 bytes are identical** across all session records — a strong indicator of repeating-key XOR with a known plaintext prefix.
+
+The `keyring:seal` entry (line 83-84) leaks the scheme:
+```json
+{"cipher":"xor","key_hex":"c4b8bd..."}
+```
+The key starts with `c4b8bd` (3 bytes = 6 hex chars).
+
+---
+
+## Step 2: Recover the XOR Key
+
+JWTs always begin with the standard header:
+```
+eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
+```
+(36 bytes, base64url-encoded `{"alg":"HS256","typ":"JWT"}`)
+
+XOR the first 36 bytes of any session ciphertext with this known plaintext → yields the first 36 bytes of the keystream.
+
+```python
+# Result (hex):
+da e3 94 20 0f 76 a7 0a de 54 36 37 73 9c 56 e5 8f fe 16 d4 76 3a f3 f5 fc 58 76 0c dc 18 fb 3d 6c ...
+```
+
+The keystream **repeats every 22 bytes**. The full 22-byte key:
+```
+c4 b8 bd 21 1d 59 a1 11 b3 07 5e 06 49 94 3d f8 e3 fc 3a de 60 3c
+```
+Matches the `c4b8bd` hint from `keyring:seal`.
+
+---
+
+## Step 3: Decrypt All Records
+
+Using the 22-byte repeating XOR key, decrypt every `seal:v1:` value. All 45 session records decrypt to valid **HS256 JWTs** (three base64url parts separated by `.`). The `keyring:jwt-hs256` record decrypts to a JWK:
+```json
+{"kty":"oct","alg":"HS256","k":"fZVCJJtt1MrqxaqIHNb4f_DfHxDzxg3VbtY_dt0ffgo"}
+```
+This `k` is the HMAC-SHA256 signing key (base64url).
+
+---
+
+## Step 4: Identify Vault Sessions
+
+Five sessions have `"sub": "svc-vault"` and `"role": "service"`, each carrying a `secret` claim:
+
+| Session ID | Secret Prefix | Signature Valid? |
+|------------|---------------|------------------|
+| `66ad89f9` | `HQ!!{...}`   | ❌ Invalid |
+| `b739f768` | `HQ!!{...}`   | ❌ Invalid |
+| `4ab5c4a7` | `HQ!!{...}`   | ❌ Invalid |
+| `25fe9db0` | `HQ!!{...}`   | ❌ Invalid |
+| **`754dd3bf`** | **`HQ11{...}`** | ✅ **Valid** |
+
+Verification: HMAC-SHA256(header + "." + payload) == signature using the JWK `k`.
+
+Only **`session:754dd3bf`** passes. The other four are attacker forgeries — detectable by both invalid signatures and the `HQ!!` prefix (vs. genuine `HQ11`).
+
+---
+
+## Step 5: Flag
+
+```
+HQ11{a6059966b30a8045342471fd69f8e4ba}
+```
+
+---
+
+## Summary
+
+| Artifact | Finding |
+|----------|---------|
+| Cipher | Repeating-key XOR (22-byte key) |
+| Key | `c4b8bd211d59a111b3075e0649943df8e3fc3ade603c` (from JWT header known-plaintext) |
+| Signing Key (JWK) | `fZVCJJtt1MrqxaqIHNb4f_DfHxDzxg3VbtY_dt0ffgo` |
+| Genuine Vault Session | `session:754dd3bf` |
+| Forged Vault Sessions | `66ad89f9`, `b739f768`, `4ab5c4a7`, `25fe9db0` |
+| Flag | `HQ11{a6059966b30a8045342471fd69f8e4ba}` |
